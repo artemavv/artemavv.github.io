@@ -54,6 +54,8 @@ a:hover { text-decoration: underline; }
   padding: 0.2rem 0.7rem; border: 1px solid #57606a; color: #ffffff; font-size: 0.8rem; font-weight: 600;
 }
 .lang a + a { border-left: 0; }
+.lang a { display: inline-flex; align-items: center; gap: 0.4rem; }
+.lang img { display: block; width: 18px; height: 12px; box-shadow: 0 0 0 1px rgba(128, 128, 128, 0.45); }
 .lang a[aria-current] { background: #ffffff; border-color: #ffffff; color: var(--bar); }
 .lang a:hover { text-decoration: none; }
 .lang a:not([aria-current]):hover { background: #32383f; }
@@ -170,18 +172,35 @@ main#main {
 
 .card { display: flex; flex-direction: column; border: 1px solid var(--line); }
 .card img {
-  display: block; width: 100%; aspect-ratio: 16 / 10; object-fit: cover;
+  display: block; width: 100%; aspect-ratio: 1622 / 950; object-fit: cover;
   background: var(--subtle); border-bottom: 1px solid var(--line);
 }
-.card .body { display: flex; flex-direction: column; gap: 0.6rem; padding: 0.9rem 1rem 1rem; flex: 1; }
+.card .shot { display: block; cursor: zoom-in; }
+.lightbox { padding: 0; border: 0; background: #ffffff; max-width: calc(100vw - 2rem); max-height: calc(100vh - 2rem); overflow: hidden; }
+.lightbox::backdrop { background: rgba(31, 35, 40, 0.8); }
+.lightbox img { display: block; width: auto; height: auto; max-width: calc(100vw - 2rem); max-height: calc(100vh - 2rem); }
+.lightbox button {
+  position: absolute; top: 0; right: 0; width: 2.5rem; height: 2.5rem; border: 0; cursor: pointer;
+  background: var(--bar); color: #ffffff; font-size: 1.5rem; line-height: 1;
+}
+.lightbox button:focus-visible { outline: 2px solid #ffffff; outline-offset: -5px; }
+html:has(.lightbox[open]) { overflow: hidden; }
+.card .body { display: flex; flex-direction: column; gap: 0.6rem; padding: 0.9rem 1rem 1rem; flex: 1; position: relative; }
+/* the title link is stretched over the whole card body; the footer links stay clickable above it */
+.card .title::after { content: ""; position: absolute; inset: 0; }
+.card .body:hover .title { text-decoration: underline; }
 .card h3 { margin: 0; font-size: 0.95rem; display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; }
 .visibility { border: 1px solid var(--line); color: var(--muted); font-size: 0.72rem; font-weight: 500; padding: 0 0.45rem; }
 .card p { margin: 0; color: var(--muted); font-size: 0.86rem; }
 .card .stack { margin-top: auto; display: flex; align-items: center; gap: 0.4rem; font-size: 0.78rem; }
 .dot { flex: none; width: 0.7rem; height: 0.7rem; border-radius: 50%; background: #f1e05a; }
 .dot.vue { background: #41b883; }
-.card .links { display: flex; flex-wrap: wrap; gap: 0.3rem 1rem; border-top: 1px solid var(--line); padding-top: 0.6rem; font-size: 0.86rem; }
-.card .links span { color: var(--muted); }
+.card .links { display: flex; flex-wrap: wrap; gap: 0.3rem 0.5rem; border-top: 1px solid var(--line); padding-top: 0.6rem; font-size: 0.86rem; }
+.card .links a { display: inline-flex; align-items: center; gap: 0.3rem; position: relative; z-index: 1; }
+.card .links .web::before, .card .links .source::after { content: ""; width: 0.9rem; height: 0.9rem; background: currentColor; }
+.card .links .web::before { -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3.75 2h3.5a.75.75 0 0 1 0 1.5h-3.5a.25.25 0 0 0-.25.25v8.5c0 .138.112.25.25.25h8.5a.25.25 0 0 0 .25-.25v-3.5a.75.75 0 0 1 1.5 0v3.5A1.75 1.75 0 0 1 12.25 14h-8.5A1.75 1.75 0 0 1 2 12.25v-8.5C2 2.784 2.784 2 3.75 2Zm6.854-1h4.146a.25.25 0 0 1 .25.25v4.146a.25.25 0 0 1-.427.177L13.03 4.03 9.28 7.78a.751.751 0 0 1-1.042-.018.751.751 0 0 1-.018-1.042l3.75-3.75-1.543-1.543A.25.25 0 0 1 10.604 1Z'/%3E%3C/svg%3E") center / contain no-repeat; mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3.75 2h3.5a.75.75 0 0 1 0 1.5h-3.5a.25.25 0 0 0-.25.25v8.5c0 .138.112.25.25.25h8.5a.25.25 0 0 0 .25-.25v-3.5a.75.75 0 0 1 1.5 0v3.5A1.75 1.75 0 0 1 12.25 14h-8.5A1.75 1.75 0 0 1 2 12.25v-8.5C2 2.784 2.784 2 3.75 2Zm6.854-1h4.146a.25.25 0 0 1 .25.25v4.146a.25.25 0 0 1-.427.177L13.03 4.03 9.28 7.78a.751.751 0 0 1-1.042-.018.751.751 0 0 1-.018-1.042l3.75-3.75-1.543-1.543A.25.25 0 0 1 10.604 1Z'/%3E%3C/svg%3E") center / contain no-repeat; }
+.card .links .source { margin-left: auto; }
+.card .links .source::after { -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z'/%3E%3C/svg%3E") center / contain no-repeat; mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z'/%3E%3C/svg%3E") center / contain no-repeat; }
 
 /* ---------- blog ---------- */
 

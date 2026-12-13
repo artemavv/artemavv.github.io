@@ -164,8 +164,8 @@ def page(title: str, description: str, content: str) -> str:
       <div class="topbar-inner">
         <a class="brand" href="../index.html">artemavv</a>
         <div class="lang" role="group" aria-label="Language">
-          <a href="../index.html" lang="en" aria-current="true">EN</a>
-          <a href="../it/index.html" lang="it" hreflang="it">IT</a>
+          <a href="../index.html" lang="en" aria-current="true"><img src="../assets/img/flags/gb.svg" alt="" width="18" height="12">EN</a>
+          <a href="../it/index.html" lang="it" hreflang="it"><img src="../assets/img/flags/it.svg" alt="" width="18" height="12">IT</a>
         </div>
       </div>
     </div>
