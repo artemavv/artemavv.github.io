@@ -1,0 +1,14 @@
+# Local-only material, never published
+archive/
+cv_text.txt
+Artem_Avvakumov_CV*.pdf
+
+# Build leftovers
+__pycache__/
+*.pyc
+.DS_Store
+
+# CV files and the original photo: never published
+Artem_Avvakumov_CV*.html
+/photo.jpg
+/badge.txt
