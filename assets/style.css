@@ -124,9 +124,18 @@ main#main {
 /* experience and education: no box, a colored left line (experience: one color per role, newest first) */
 #experience .rows, #education .rows { border: 0; }
 #experience .rows > li, #education .rows > li { border: 0; border-left: 2px solid teal; margin-bottom: 20px; }
-#experience .rows > li:nth-child(2) { border-left-color: #0969da; }
-#experience .rows > li:nth-child(3) { border-left-color: #8250df; }
-#experience .rows > li:nth-child(4) { border-left-color: #bc4c00; }
+#experience .rows > li:nth-child(2) { border-left-color: transparent; }  /* freelance: the group line is its border */
+#experience .rows > li:nth-child(3) { border-left-color: #a8c9f0; }      /* AudioPluginDeals, muted */
+#experience .rows > li:nth-child(4) { border-left-color: #e6b8d3; }      /* Baeldung, muted */
+#experience .rows > li:nth-child(5) { border-left-color: #bc4c00; }
+/* freelance group (class "in-group"): one line, aligned with the other roles' borders; its clients are indented */
+#experience .rows > li.in-group { position: relative; }
+#experience .rows > li.in-group::before {
+  content: ""; position: absolute; top: 0; bottom: -20px; left: -2px; width: 2px; background: #8250df;
+}
+#experience .rows > li.in-group + li.in-group { margin-left: 12px; }
+#experience .rows > li.in-group + li.in-group::before { left: -14px; }
+#experience .rows > li.in-group:not(:has(+ li.in-group))::before { bottom: 0; }  /* last of the group */
 .row-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 1rem; }
 .rows h3 { margin: 0; font-size: 1rem; }
 .date { color: var(--muted); font-family: var(--font-mono); font-size: 0.82rem; }
