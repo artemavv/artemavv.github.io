@@ -275,6 +275,12 @@ html:has(.lightbox[open]) { overflow: hidden; }
   .topbar-inner, .tabs-inner, main#main, .site-footer { padding-left: 1rem; padding-right: 1rem; }
   .box-body, .rows > li { padding-left: 1rem; padding-right: 1rem; }
   .skills { columns: 1; }
+  .topbar-inner { gap: 0.5rem; }
+  .lang a { padding-left: 0.4rem; padding-right: 0.4rem; gap: 0.25rem; }
+}
+
+@media (max-width: 22rem) {
+  .lang img { display: none; }
 }
 
 @media (prefers-reduced-motion: reduce) {

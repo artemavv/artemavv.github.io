@@ -9,7 +9,7 @@
   var close = document.createElement('button');
   close.type = 'button';
   close.textContent = '×';
-  close.setAttribute('aria-label', document.documentElement.lang === 'it' ? 'Chiudi' : 'Close');
+  close.setAttribute('aria-label', { it: 'Chiudi', de: 'Schließen', es: 'Cerrar' }[document.documentElement.lang] || 'Close');
   var image = document.createElement('img');
   dialog.append(close, image);
   document.body.append(dialog);

@@ -15,7 +15,7 @@ python3 -m http.server 8000    # then open http://localhost:8000
 
 | Path | What it is |
 |---|---|
-| `index.html`, `it/index.html` | Landing page in English and Italian (EN/IT switcher top-right) |
+| `index.html`, `it/index.html`, `de/index.html`, `es/index.html` | Landing page in English, Italian, German and Spanish (EN/IT/DE/ES switcher top-right) |
 | `assets/style.css` | Shared stylesheet (light, GitHub-like, mobile friendly) |
 | `assets/lightbox.js` | Opens the full-size project screenshot (`assets/img/*.png`) in a popup |
 | `assets/img/photo.jpg` | Profile photo: square crop without metadata (the original `photo.jpg` is git-ignored) |
