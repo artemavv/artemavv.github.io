@@ -1,0 +1,651 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dictionary Clock</title>
+<style>
+  /* --paper is set by the script to suit the time of day. */
+  :root {
+    --paper: #cac4e5;
+    --ink: #000;
+    --hour-color: #e04e00;
+    --minute-color: #0050f0;
+  }
+
+  * { box-sizing: border-box; margin: 0; }
+
+  body {
+    min-height: 100vh;
+    min-height: 100dvh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 1rem;
+    padding: 1rem;
+    overflow-x: hidden;
+    background: var(--paper);
+    color: var(--ink);
+    font-family: "Iowan Old Style", "Palatino Linotype", Palatino, P052, Georgia, serif;
+  }
+
+  /* Language switch */
+  #languages {
+    position: absolute;
+    top: .75rem;
+    right: 1rem;
+    display: flex;
+    gap: .75rem;
+  }
+  #languages button {
+    display: flex;
+    align-items: center;
+    gap: .35rem;
+    padding: .25rem 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+    opacity: .45;
+  }
+  #languages button:hover, #languages [aria-pressed="true"] { opacity: 1; }
+  #languages svg { width: 1.5rem; height: .9rem; }
+  @media (max-width: 47.99rem) {
+    body { padding-top: 3rem; } /* keeps the clock clear of the switch */
+  }
+
+  /* Clock */
+  #clock {
+    --below: 21.5rem; /* height of everything under the clock */
+    width: min(100%, max(18rem, 100dvh - var(--below)));
+    aspect-ratio: 1;
+    flex: none;
+  }
+  #clock text {
+    fill: var(--ink);
+    dominant-baseline: central;
+  }
+  .hour-label { font-size: 42px; font-weight: 700; text-anchor: middle; }
+  .quarter-label { font-size: 23px; }
+  #clock .at-hour { fill: var(--hour-color); }
+  #clock .at-minute { fill: var(--minute-color); } /* wins while both hands share a mark */
+  #hour-dot { fill: var(--hour-color); }
+  #minute-dot { fill: var(--minute-color); }
+  .hour-tick { stroke: var(--ink); stroke-width: 4; }
+  .quarter-tick { stroke: var(--ink); stroke-width: 2; }
+  .hand { stroke: var(--ink); stroke-linecap: round; }
+  #hour { stroke-width: 15; }
+  #minute { stroke-width: 7; }
+  #second { stroke-width: 2.5; }
+  #hub { fill: var(--paper); stroke: var(--ink); stroke-width: 5; }
+
+  /* Words */
+  #columns {
+    width: min(100%, 46rem);
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 1rem;
+    text-align: center;
+  }
+  h2 { font-size: 1rem; font-weight: 400; font-style: italic; }
+  .words {
+    --size: clamp(1.4rem, 6vw, 2.75rem);
+    container-type: inline-size;
+    position: relative;
+    height: 12.5rem;
+    padding: 0;
+    list-style: none;
+  }
+  .words li {
+    position: absolute;
+    inset: 50% 0 auto;
+    /* Long words shrink to the width of the column; --letters is set by the script. */
+    font-size: min(var(--size), 100cqi / ((var(--letters) + var(--dots, 0)) * var(--letter-width, .58)));
+    line-height: 1;
+    white-space: nowrap;
+    will-change: transform; /* lets slow movement fall between whole pixels */
+  }
+
+  :lang(ru) .words { --letter-width: .65; }
+
+  /* A dot on either side of the word of the hour; together as wide as 2 letters. */
+  #hour-words { --dots: 2; }
+  #hour-words .current::before, #hour-words .current::after {
+    content: "";
+    display: inline-block;
+    width: .16em;
+    height: .16em;
+    border-radius: 50%;
+    background: var(--ink);
+    vertical-align: .2em;
+  }
+  #hour-words .current::before { margin-right: .35em; }
+  #hour-words .current::after { margin-left: .35em; }
+
+  /* English translations of the active Italian and Russian words, on either side of the columns.
+     They have three quarters of the size of the words. The one for the hour moves along
+     with its word; the one for the minute stays in place, as its words pass quickly. */
+  .translation, #translation-switch { display: none; }
+  @media (min-width: 64rem) {
+    :is(:lang(it), :lang(ru)) #columns {
+      --column: min(22.5rem, 27vw);
+      width: 90vw;
+      grid-template-columns: 1fr var(--column) var(--column) 1fr;
+    }
+    :is(:lang(it), :lang(ru)) .translation {
+      display: block;
+      align-self: end;
+      container-type: inline-size;
+      position: relative;
+      height: 12.5rem; /* as the columns */
+    }
+    .translations-off .translation { visibility: hidden; }
+    .translation span {
+      position: absolute;
+      inset: 50% 0 auto;
+      font-size: min(2.75rem * .75, 100cqi / (var(--letters) * .59));
+      line-height: 1;
+      white-space: nowrap;
+      color: #979797;
+      transform: translateY(-50%);
+    }
+    #minute-translation span { text-align: right; }
+    #hour-translation span { text-align: left; transform-origin: left; will-change: transform; }
+  }
+
+  /* Time slider */
+  #controls {
+    width: min(100%, 34rem);
+    display: grid;
+    grid-template-columns: 3rem 1fr 4.25rem;
+    align-items: center;
+    gap: .75rem;
+  }
+  #time { font-size: 1.15rem; font-variant-numeric: tabular-nums; text-align: right; }
+  #slider {
+    --thumb: 1.25rem;
+    appearance: none;
+    width: 100%;
+    height: 2.25rem;
+    margin: 0;
+    background: none;
+    cursor: pointer;
+  }
+  #slider::-webkit-slider-runnable-track {
+    height: 2px;
+    background: var(--ink);
+  }
+  #slider::-moz-range-track {
+    height: 2px;
+    background: var(--ink);
+  }
+  #slider::-webkit-slider-thumb {
+    appearance: none;
+    width: var(--thumb);
+    height: var(--thumb);
+    margin-top: calc((2px - var(--thumb)) / 2);
+    border: 0;
+    border-radius: 50%;
+    background: #444;
+  }
+  #slider::-moz-range-thumb {
+    width: var(--thumb);
+    height: var(--thumb);
+    border: 0;
+    border-radius: 50%;
+    background: #444;
+  }
+  #now, #translation-switch {
+    padding: .3rem 0;
+    border: 1.5px solid var(--ink);
+    border-radius: 1rem;
+    background: none;
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+  }
+  #now.live { visibility: hidden; }
+
+  /* Desktop: a long slider for precision, with the time and the button under it. */
+  @media (min-width: 48rem) {
+    #clock { --below: 23.75rem; }
+    #controls {
+      width: 90vw;
+      grid-template-columns: 1fr auto 1fr;
+      gap: 0 .75rem;
+    }
+    #slider { grid-row: 1; grid-column: 1 / -1; }
+    #time { grid-row: 2; grid-column: 2; }
+    #now { grid-row: 2; grid-column: 3; justify-self: start; width: 4.25rem; }
+  }
+
+  /* At the right end of the slider, where there are translations to switch. */
+  @media (min-width: 64rem) {
+    :is(:lang(it), :lang(ru)) #translation-switch {
+      display: flex;
+      align-items: center;
+      gap: .6rem;
+      grid-row: 2;
+      grid-column: 3;
+      justify-self: end;
+      padding: .3rem .6rem .3rem .9rem;
+    }
+  }
+  /* A small toggle: the knob is on the right, on black, when translations are ON. */
+  .toggle {
+    width: 2rem;
+    height: 1.1rem;
+    padding: .15rem;
+    border: 1px solid var(--ink);
+    border-radius: 1rem;
+    transition: background-color .15s;
+  }
+  .toggle::before {
+    content: "";
+    display: block;
+    height: 100%;
+    aspect-ratio: 1;
+    border-radius: 50%;
+    background: #444;
+    transition: transform .15s, background-color .15s;
+  }
+  [aria-checked="true"] .toggle { background: var(--ink); }
+  [aria-checked="true"] .toggle::before { transform: translateX(.9rem); background: var(--paper); }
+  @media (prefers-reduced-motion: reduce) {
+    .toggle, .toggle::before { transition: none; }
+  }
+
+  :focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
+</style>
+</head>
+<body>
+  <div id="languages" role="group" aria-label="Language">
+    <button type="button" data-language="en" aria-label="English">
+      <svg viewBox="0 0 60 36" aria-hidden="true">
+        <path fill="#012169" d="M0 0h60v36H0z"/>
+        <path stroke="#fff" stroke-width="7" d="M0 0l60 36M60 0L0 36"/>
+        <path stroke="#c8102e" stroke-width="2.5" d="M0 0l60 36M60 0L0 36"/>
+        <path stroke="#fff" stroke-width="12" d="M30 0v36M0 18h60"/>
+        <path stroke="#c8102e" stroke-width="7" d="M30 0v36M0 18h60"/>
+      </svg>
+      EN
+    </button>
+    <button type="button" data-language="it" aria-label="Italiano">
+      <svg viewBox="0 0 60 36" aria-hidden="true">
+        <path fill="#fff" d="M0 0h60v36H0z"/>
+        <path fill="#008c45" d="M0 0h20v36H0z"/>
+        <path fill="#cd212a" d="M40 0h20v36H40z"/>
+      </svg>
+      IT
+    </button>
+    <button type="button" data-language="ru" aria-label="Русский">
+      <svg viewBox="0 0 60 36" aria-hidden="true">
+        <path fill="#fff" d="M0 0h60v12H0z"/>
+        <path fill="#0039a6" d="M0 12h60v12H0z"/>
+        <path fill="#d52b1e" d="M0 24h60v12H0z"/>
+      </svg>
+      RU
+    </button>
+  </div>
+
+  <svg id="clock" viewBox="-500 -500 1000 1000" role="img" aria-label="24-hour clock lettered with a dictionary">
+    <g id="face"></g>
+    <circle id="hour-dot" r="6.5"/>
+    <circle id="minute-dot" r="6.5"/>
+    <line id="hour" class="hand" y1="0" y2="-240"/>
+    <line id="minute" class="hand" y1="0" y2="-306"/>
+    <line id="second" class="hand" y1="70" y2="-314"/>
+    <circle id="hub" r="13"/>
+  </svg>
+
+  <div id="columns">
+    <p class="translation" id="minute-translation" lang="en"><span></span></p>
+    <section>
+      <h2 id="minute-title">Word of the minute</h2>
+      <ol class="words" id="minute-words"></ol>
+    </section>
+    <section>
+      <h2 id="hour-title">Word of the hour</h2>
+      <ol class="words" id="hour-words"></ol>
+    </section>
+    <p class="translation" id="hour-translation" lang="en"><span></span></p>
+  </div>
+
+  <div id="controls">
+    <output id="time" for="slider"></output>
+    <input id="slider" type="range" min="0" max="1439" step="1" aria-label="Time of day">
+    <button id="now" type="button" title="Back to the current time">Now</button>
+    <button id="translation-switch" type="button" role="switch" lang="en">
+      <span></span>
+      <span class="toggle" aria-hidden="true"></span>
+    </button>
+  </div>
+
+  <script src="words.js"></script>
+  <script src="words-it.js"></script>
+  <script src="words-ru.js"></script>
+  <script>
+    // The adjectives agree with the noun of the hour where the language has genders:
+    // "adjectives" holds a list for each, with the same words at the same places.
+    const LANGUAGES = {
+      en: {
+        nouns: NOUNS,
+        adjectives: { m: ADJECTIVES },
+        genderAt: () => "m",
+        title: "Dictionary Clock",
+        clock: "24-hour clock lettered with a dictionary",
+        minuteTitle: "Word of the minute",
+        hourTitle: "Word of the hour",
+        slider: "Time of day",
+        now: "Now",
+        nowHint: "Back to the current time",
+        languages: "Language",
+      },
+      it: {
+        nouns: NOUNS_IT,
+        adjectives: {
+          m: ADJECTIVES_IT,
+          f: ADJECTIVES_IT.map(word => word.replace(/o$/, "a")), // those in -e stay
+        },
+        genderAt: minute => GENDERS_IT[minute],
+        translations: { nouns: NOUNS_IT_IN_ENGLISH, adjectives: ADJECTIVES_IT_IN_ENGLISH },
+        title: "Orologio dizionario",
+        clock: "Orologio di 24 ore con le lettere di un dizionario",
+        minuteTitle: "Parola del minuto",
+        hourTitle: "Parola dell’ora",
+        slider: "Ora del giorno",
+        now: "Adesso",
+        nowHint: "Torna all’ora attuale",
+        languages: "Lingua",
+      },
+      ru: {
+        nouns: NOUNS_RU,
+        adjectives: {
+          m: ADJECTIVES_RU,
+          f: ADJECTIVES_RU.map(word => inflectRussian(word, "ая", "яя")),
+          n: ADJECTIVES_RU.map(word => inflectRussian(word, "ое", "ее")),
+        },
+        genderAt: minute => GENDERS_RU[minute],
+        translations: { nouns: NOUNS_RU_IN_ENGLISH, adjectives: ADJECTIVES_RU_IN_ENGLISH },
+        title: "Часы-словарь",
+        clock: "24-часовой циферблат с буквами из словаря",
+        minuteTitle: "Слово минуты",
+        hourTitle: "Слово часа",
+        slider: "Время суток",
+        now: "Сейчас",
+        nowHint: "Вернуться к текущему времени",
+        languages: "Язык",
+      },
+    };
+    let language = LANGUAGES.en;
+
+    // Puts a masculine adjective into another gender, given its endings after a hard and
+    // a soft consonant: новый, новая, новое, but синий, синяя, синее. Those in -гий, -кий
+    // and -хий are hard; after ж, ч, ш and щ the feminine is hard and the neuter soft.
+    function inflectRussian(word, hard, soft) {
+      const isSoft = /[^гкх]ий$/.test(word) && !(hard === "ая" && /[жчшщ]ий$/.test(word));
+      return word.slice(0, -2) + (isSoft ? soft : hard);
+    }
+
+    const DAY = NOUNS.length; // minutes in a day, one word each; they fill the dial once
+    const wrap = minute => (minute + DAY) % DAY;
+
+    const DAY_MS = 24 * 60 * 60 * 1000;
+    const clockText = minute =>
+      [minute / 60 | 0, minute % 60].map(n => String(n).padStart(2, "0")).join(":");
+
+    // The day runs through four printing inks: cyan, magenta, yellow and green.
+    // Midnight is halfway from cyan to magenta, which makes #7b6bbf. The pure inks
+    // follow at 03:00 (M), 09:00 (Y), 15:00 (G) and 21:00 (C).
+    const INKS = [[0, 174, 239], [236, 0, 140], [255, 242, 0], [0, 166, 81]];
+
+    // Between two of them, a thinning layer of one is overprinted with the next.
+    function colorAt(minute) {
+      const position = minute / DAY * 4 + .5;
+      const from = INKS[Math.floor(position) % 4];
+      const to = INKS[(Math.floor(position) + 1) % 4];
+      const mix = position % 1;
+      return from.map((value, i) => Math.round(
+        (255 - (255 - value) * (1 - mix)) * (255 - (255 - to[i]) * mix) / 255));
+    }
+    const css = color => `rgb(${color.join(" ")})`;
+
+    // The page itself has a pastel tint of the color on the marks.
+    const paperAt = minute => colorAt(minute).map(value => Math.round(255 - (255 - value) * .4));
+
+    // Time shown, in milliseconds since midnight. "shift" is how far it has been
+    // moved from the real time, by the slider or by ?t=HH:MM[:SS] in the address.
+    let shift = 0;
+    function realTime() {
+      const now = new Date();
+      return ((now.getHours() * 60 + now.getMinutes()) * 60 + now.getSeconds()) * 1000
+        + now.getMilliseconds();
+    }
+    const shownTime = () => (realTime() + shift + DAY_MS) % DAY_MS;
+
+    const startAt = new URLSearchParams(location.search).get("t");
+    if (/^([01]?\d|2[0-3]):[0-5]\d(:[0-5]\d)?$/.test(startAt)) {
+      const [h, m, s = 0] = startAt.split(":").map(Number);
+      shift = ((h * 60 + m) * 60 + s) * 1000 - realTime();
+    }
+
+    function drawFace() {
+      let marks = "";
+      for (let minute = 0; minute < DAY; minute += 15) {
+        const angle = minute / DAY * 360;
+        const word = language.nouns[minute];
+        const tip = (width, height) => `<rect class="tip" x="${-width / 2}" y="-498" rx="2"
+          width="${width}" height="${height}" fill="${css(colorAt(minute))}" transform="rotate(${angle})"/>`;
+        if (minute % 60 === 0) {
+          const a = angle * Math.PI / 180;
+          const x = 374 * Math.sin(a), y = 4 - 374 * Math.cos(a); // 4: optical centring of capitals
+          marks += `<line class="hour-tick" y1="-480" y2="-420" transform="rotate(${angle})"/>
+            ${tip(15, 30)}
+            <text class="hour-label" x="${x}" y="${y}">${word.slice(0, 2).toUpperCase()}</text>`;
+        } else {
+          // Run along the radius, flipped on the left half so it is never upside down.
+          const left = angle > 180;
+          marks += `<line class="quarter-tick" y1="-485" y2="-474" transform="rotate(${angle})"/>
+            ${tip(10, 17)}
+            <text class="quarter-label" x="${left ? -469 : 469}" text-anchor="${left ? "start" : "end"}"
+              transform="rotate(${left ? angle - 270 : angle - 90})">${word.slice(0, 3)}</text>`;
+        }
+      }
+      document.getElementById("face").innerHTML = marks;
+    }
+
+    // Returns a function that highlights the mark nearest to a hand and puts a dot
+    // beside its letters. Like the columns below, it takes the hand's place on the
+    // dial, counted in words from the top. It returns the label of that mark.
+    function createHighlight(className, dotId) {
+      const labels = document.querySelectorAll("#face text");
+      const dot = document.getElementById(dotId);
+      let shown = null;
+      return place => {
+        const index = Math.round(place / 15) % labels.length;
+        const nearest = labels[index];
+        if (nearest !== shown) {
+          shown?.classList.remove(className);
+          nearest.classList.add(className);
+          shown = nearest;
+
+          // Just inside the letters: the small ones run inward from 469.
+          const radius = nearest.classList.contains("quarter-label")
+            ? 469 - nearest.getComputedTextLength() - 10 : 328;
+          dot.setAttribute("transform",
+            `rotate(${index / labels.length * 360}) translate(0 ${-radius})`);
+        }
+        return nearest;
+      };
+    }
+
+    // Each column shows the word one of the hands points at, with its neighbors: an
+    // adjective for the minute hand and a noun for the hour hand. The words scroll at
+    // a steady pace, and each is in the middle of the column when the hand is in the
+    // middle of its part of the dial, so the word pointed at is always the most
+    // prominent one. Besides the five words there is a spare one at each end, fading
+    // in or out.
+    const PLACES = [ // by distance from the middle
+      { y: 0, scale: 1, opacity: 1 },
+      { y: 3, scale: .62, opacity: .5 },
+      { y: 5.1, scale: .48, opacity: .22 },
+      { y: 6.6, scale: .4, opacity: 0 },
+    ];
+
+    // People who ask their system for less motion get whole steps instead.
+    const lessMotion = matchMedia("(prefers-reduced-motion: reduce)");
+
+    // Returns a function that moves the column to a place in a list of words, counted
+    // from the top of the dial: 2.5 is the middle of the third word. If there is a list
+    // of translations, the one of the current word is shown next to the column, and may
+    // move along with it.
+    function createColumn(id, translationId, translationMoves) {
+      const list = document.getElementById(id);
+      const translation = document.querySelector(`#${translationId} span`);
+      const items = [-3, -2, -1, 0, 1, 2, 3].map(offset => {
+        const element = list.appendChild(document.createElement("li"));
+        if (offset === 0) element.className = "current";
+        return { offset, element };
+      });
+      let shownWord = null;
+      let shownList = null;
+
+      return (words, place, translations = []) => {
+        const current = Math.floor(place);
+        if (current !== shownWord || words !== shownList) {
+          for (const { offset, element } of items) {
+            const word = words[wrap(current + offset)];
+            element.textContent = word;
+            element.style.setProperty("--letters", word.length);
+          }
+          const translated = translations[current] ?? "";
+          translation.textContent = translated;
+          translation.style.setProperty("--letters", Math.max(translated.length, 1));
+          shownWord = current;
+          shownList = words;
+        }
+
+        const passed = lessMotion.matches ? .5 : place - current;
+        for (const { offset, element } of items) {
+          const position = offset + .5 - passed;
+          const distance = Math.min(Math.abs(position), 3);
+          const near = PLACES[Math.floor(distance)];
+          const far = PLACES[Math.ceil(distance)];
+          const between = key => near[key] + (far[key] - near[key]) * (distance % 1);
+          element.style.transform = `translateY(calc(-50% + ${Math.sign(position) * between("y")}rem))`
+            + ` scale(${between("scale")})`;
+          element.style.opacity = between("opacity");
+          if (offset === 0 && translationMoves) {
+            translation.style.transform = element.style.transform;
+          }
+        }
+      };
+    }
+    const moveMinuteWords = createColumn("minute-words", "minute-translation", false);
+    const moveHourWords = createColumn("hour-words", "hour-translation", true);
+
+    const slider = document.getElementById("slider");
+    const timeText = document.getElementById("time");
+    const nowButton = document.getElementById("now");
+
+    slider.addEventListener("input", () => {
+      // Move by whole minutes, so the second hand carries on undisturbed.
+      shift += (slider.valueAsNumber - Math.floor(shownTime() / 60000)) * 60000;
+      shift %= DAY_MS;
+    });
+    nowButton.addEventListener("click", () => {
+      shift = 0;
+      slider.focus();
+    });
+
+    let shownMinute = null;
+    function showMinute(minute) {
+      document.documentElement.style.setProperty("--paper", css(paperAt(minute)));
+      slider.value = minute;
+      slider.setAttribute("aria-valuetext", `${clockText(minute)}, ${language.nouns[minute]}`);
+      timeText.textContent = clockText(minute);
+      shownMinute = minute;
+    }
+
+    const [hourHand, minuteHand, secondHand] =
+      ["hour", "minute", "second"].map(id => document.getElementById(id));
+    const minuteDot = document.getElementById("minute-dot");
+    const turn = (hand, part) => hand.setAttribute("transform", `rotate(${part * 360})`);
+
+    function tick() {
+      const minutes = shownTime() / 60000;
+      turn(hourHand, minutes / DAY);
+      turn(minuteHand, minutes / 60 % 1);
+      turn(secondHand, minutes % 1);
+
+      const minute = Math.floor(minutes);
+      if (minute !== shownMinute) showMinute(minute);
+      const minutePlace = minutes % 60 / 60 * DAY;
+      moveMinuteWords(language.adjectives[language.genderAt(minute)], minutePlace,
+        language.translations?.adjectives);
+      moveHourWords(language.nouns, minutes, language.translations?.nouns);
+      // On a shared mark the blue dot shrinks, leaving an orange ring around it.
+      const shared = highlightMinute(minutePlace) === highlightHour(minutes);
+      minuteDot.setAttribute("r", shared ? 3.5 : 6.5);
+      nowButton.classList.toggle("live", shift === 0);
+      requestAnimationFrame(tick);
+    }
+
+    let highlightMinute, highlightHour;
+    function setLanguage(code) {
+      language = LANGUAGES[code];
+      document.documentElement.lang = code;
+      document.title = language.title;
+      document.getElementById("clock").setAttribute("aria-label", language.clock);
+      document.getElementById("minute-title").textContent = language.minuteTitle;
+      document.getElementById("hour-title").textContent = language.hourTitle;
+      slider.setAttribute("aria-label", language.slider);
+      nowButton.textContent = language.now;
+      nowButton.title = language.nowHint;
+      document.getElementById("languages").setAttribute("aria-label", language.languages);
+      for (const button of languageButtons) {
+        button.setAttribute("aria-pressed", button.dataset.language === code);
+      }
+
+      drawFace();
+      highlightMinute = createHighlight("at-minute", "minute-dot");
+      highlightHour = createHighlight("at-hour", "hour-dot");
+      shownMinute = null; // so that the next tick shows everything anew
+    }
+
+    // Choices are remembered, unless the browser does not allow it.
+    function remember(key, value) {
+      try { localStorage.setItem(key, value); } catch {}
+    }
+    function recall(key) {
+      try { return localStorage.getItem(key); } catch { return null; }
+    }
+
+    const translationSwitch = document.getElementById("translation-switch");
+    function setTranslations(on) {
+      document.body.classList.toggle("translations-off", !on);
+      translationSwitch.setAttribute("aria-checked", on);
+      translationSwitch.firstElementChild.textContent = `Translation ${on ? "ON" : "OFF"}`;
+    }
+    translationSwitch.addEventListener("click", () => {
+      const on = document.body.classList.contains("translations-off");
+      setTranslations(on);
+      remember("translations", on ? "on" : "off");
+    });
+    setTranslations(recall("translations") === "on");
+
+    const languageButtons = document.querySelectorAll("#languages button");
+    for (const button of languageButtons) {
+      button.addEventListener("click", () => {
+        setLanguage(button.dataset.language);
+        remember("language", button.dataset.language);
+      });
+    }
+    const remembered = recall("language");
+    setLanguage(Object.hasOwn(LANGUAGES, remembered) ? remembered : "en");
+    tick();
+  </script>
+</body>
+</html>
