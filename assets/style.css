@@ -171,6 +171,11 @@ main#main {
 .cards { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fill, minmax(15.5rem, 1fr)); }
 
 .card { display: flex; flex-direction: column; border: 1px solid var(--line); }
+.card .via {
+  flex: none; display: inline-flex; align-items: center; gap: 0.3rem; border: 1px solid var(--line);
+  padding: 0 0.45rem 0 0.35rem; font-size: 0.72rem; font-weight: 600; color: var(--muted); pointer-events: none;
+}
+.card .via img { display: block; width: 12px; height: 12px; }
 .card img {
   display: block; width: 100%; aspect-ratio: 1622 / 950; object-fit: cover;
   background: var(--subtle); border-bottom: 1px solid var(--line);
@@ -192,6 +197,7 @@ html:has(.lightbox[open]) { overflow: hidden; }
 .card h3 { margin: 0; font-size: 0.95rem; display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; }
 .visibility { border: 1px solid var(--line); color: var(--muted); font-size: 0.72rem; font-weight: 500; padding: 0 0.45rem; }
 .card p { margin: 0; color: var(--muted); font-size: 0.86rem; }
+.card .role { font-size: 0.78rem; font-style: italic; }
 .card .stack { margin-top: auto; display: flex; align-items: center; gap: 0.4rem; font-size: 0.78rem; }
 .dot { flex: none; width: 0.7rem; height: 0.7rem; border-radius: 50%; background: #f1e05a; }
 .dot.vue { background: #41b883; }
