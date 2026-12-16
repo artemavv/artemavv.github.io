@@ -23,6 +23,7 @@ python3 -m http.server 8000    # then open http://localhost:8000
 | `projects/italian-prepositions/` | Static copy of github.com/artemavv/italian-prepositions |
 | `projects/italiaregioni/` | Static build of github.com/artemavv/italiaregioni |
 | `projects/dictionary-clock/` | Unchanged copy of github.com/artemavv/dictionary-clock (word lists keep their own licences, see its README) |
+| `projects/murmuration/` | Unchanged copy of `murmuration.html` from github.com/artemavv/visual-experiments |
 | `blog-src/*.md` | Blog posts (source) |
 | `blog/` | Generated blog pages – commit them, GitHub Pages serves them as-is |
 | `tools/build_blog.py` | Blog generator (Python 3 standard library only) |
@@ -51,6 +52,7 @@ The supported Markdown subset is described at the top of `tools/build_blog.py`.
   `<script type="module" crossorigin` replaced by `<script defer` in the built `index.html` –
   then copy `dist/` into `projects/italiaregioni/`.
 - **dictionary-clock**: a plain html+js page; copy `index.html words.js words-it.js words-ru.js LICENSE README.md` into `projects/dictionary-clock/` as they are.
+- **murmuration**: copy `murmuration.html` from `visual-experiments` to `projects/murmuration/index.html` as it is.
 - **Italiano A2** (https://italianoa2.artemavv.top/) and **Chrono Line** (https://chronoline.top/, repo
   `technology-foundations`) are hosted on their own domains and only linked from the cards.
   `projects/italian-prepositions/` is an older copy that the cards no longer link to.

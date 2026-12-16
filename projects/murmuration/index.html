@@ -1,0 +1,735 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Murmuration Simulator</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #2c2c72; }
+  canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+  .controls {
+    position: fixed; left: 0; right: 0;
+    bottom: calc(env(safe-area-inset-bottom) + max(8px, 4.5vh - 22px));
+    display: flex; justify-content: center; gap: 12px;
+  }
+  button {
+    min-width: 104px; height: 44px; padding: 0 24px;
+    font: 500 16px/1 system-ui, sans-serif; color: #f3e6f7;
+    background: #2a1a40; border: 1px solid #7d5a99; border-radius: 22px;
+    cursor: pointer; transition: background-color .15s, opacity .15s;
+  }
+  button:hover:enabled { background: #43295f; }
+  button:active:enabled { background: #573678; }
+  button:focus-visible { outline: 2px solid #f0a6b8; outline-offset: 3px; }
+  button:disabled { opacity: .4; cursor: default; }
+</style>
+</head>
+<body>
+<canvas id="view" role="img" aria-label="A flock of birds at sunset above silhouettes of trees, houses and street lamps"></canvas>
+<div class="controls">
+  <button id="start" type="button">Start</button>
+  <button id="end" type="button" disabled>End</button>
+</div>
+
+<script>
+'use strict';
+
+/* ------------------------------------------------------------------ *
+ * Settings. Distances are world units, times are seconds.
+ * World axes: x right, y up, z away from the camera. Ground is y = 0.
+ * ------------------------------------------------------------------ */
+const BIRDS = 5000;
+const BIRD_SIZE = 0.17;           // radius in world units
+const VISIBLE_SHARE = 0.8;        // share of birds whose ground spot is on screen
+const DT = 1 / 60;                // fixed simulation step
+
+const GROUND_NEAR = 90;           // depth range of the strip birds sit on
+const GROUND_FAR = 320;
+const HORIZON = 0.78;             // screen fractions, from the top
+const GROUND_FRONT = 0.89;
+const STREET = 0.91;              // top of the black strip in the foreground
+
+const FLOCK = {
+  depth: 170,                     // how far away the flock hovers
+  neighbours: 7,                  // starlings track about seven neighbours
+  cell: 5,                        // neighbour search cell size
+  speed: 20, minSpeed: 14, maxSpeed: 38,
+  maxAccel: 42,
+  spacing: 2.3, separation: 26,
+  alignment: 2.6,
+  cohesion: 1.3,
+  bodyRadius: 17, bodyPull: 0.6, bodyMax: 20,   // holds the flock together as one body
+  unity: 0.45,                    // matching the velocity of the flock as a whole
+  steer: 0.24, steerMax: 13,      // moves the whole body toward the roost
+  flow: 5,                        // slow air-current field that folds the flock
+};
+const WAVE = { every: [2.5, 5.5], speed: 48, width: 11, accel: 46 };
+const TAKEOFF = { rippleSpeed: 110, jitter: 1.4 };
+const LANDING = { spread: 5.5, glideTime: 7, glideSlope: 0.28 };
+
+/* ------------------------------------------------------------------ *
+ * Helpers
+ * ------------------------------------------------------------------ */
+const rand = (a = 1, b) => b === undefined ? Math.random() * a : a + Math.random() * (b - a);
+const clamp = (v, lo, hi) => v < lo ? lo : v > hi ? hi : v;
+
+function seededRandom(seed) {     // mulberry32: keeps scenery stable on resize
+  return () => {
+    seed = (seed + 0x6D2B79F5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/* ------------------------------------------------------------------ *
+ * Camera: fixed, looking horizontally along z.
+ * ------------------------------------------------------------------ */
+const canvas = document.getElementById('view');
+const ctx = canvas.getContext('2d');
+const cam = { w: 1, h: 1, dpr: 1, focal: 1, y: 1, horizon: 1, halfWidth: 1 };
+
+function updateCamera() {
+  cam.w = Math.max(1, window.innerWidth);
+  cam.h = Math.max(1, window.innerHeight);
+  cam.dpr = Math.min(window.devicePixelRatio || 1, 2);
+  cam.focal = 0.9 * Math.min(cam.w, cam.h);
+  cam.horizon = HORIZON * cam.h;
+  // Height chosen so that GROUND_NEAR always lands on the GROUND_FRONT line.
+  cam.y = (GROUND_FRONT - HORIZON) * cam.h * GROUND_NEAR / cam.focal;
+  cam.halfWidth = cam.w / 2 / cam.focal;      // visible |x| per unit of depth
+}
+
+/* ------------------------------------------------------------------ *
+ * Birds
+ * ------------------------------------------------------------------ */
+const GROUNDED = 0, FLYING = 1, LANDING_NOW = 2;
+
+const f32 = () => new Float32Array(BIRDS);
+const x = f32(), y = f32(), z = f32();
+const vx = f32(), vy = f32(), vz = f32();
+const spotX = f32(), spotZ = f32();           // ground spot of each bird
+const bank = f32();                           // 0..1, how hard a bird is turning
+const since = f32();                          // time the current phase began
+const glide = f32();                          // landing speed
+const due = new Float64Array(BIRDS).fill(Infinity);   // time of the next phase
+const phase = new Uint8Array(BIRDS);
+
+let time = 0;
+let active = false;                           // true between Start and End
+
+// The first VISIBLE_SHARE of birds always own an on-screen spot, the rest an
+// off-screen one, so the split is exact and survives interrupted landings.
+function pickSpot(i) {
+  const depth = Math.sqrt(rand(GROUND_NEAR ** 2, GROUND_FAR ** 2));  // uniform over the area
+  const edge = cam.halfWidth * depth;
+  spotZ[i] = depth;
+  spotX[i] = i < Math.round(BIRDS * VISIBLE_SHARE)
+    ? rand(-0.98, 0.98) * edge
+    : (Math.random() < 0.5 ? -1 : 1) * rand(1.04, 1.6) * edge;
+}
+
+function placeOnGround() {
+  for (let i = 0; i < BIRDS; i++) {
+    pickSpot(i);
+    x[i] = spotX[i]; z[i] = spotZ[i];
+  }
+}
+
+function start() {
+  if (active) return;
+  active = true;
+  wave.next = time + 6;
+  // Lift-off spreads outward from one random bird.
+  const first = Math.floor(rand(BIRDS * VISIBLE_SHARE));
+  const ox = spotX[first], oz = spotZ[first];
+  for (let i = 0; i < BIRDS; i++) {
+    if (phase[i] === GROUNDED) {
+      due[i] = time + Math.hypot(x[i] - ox, z[i] - oz) / TAKEOFF.rippleSpeed + rand(TAKEOFF.jitter);
+    } else {
+      phase[i] = FLYING;
+      due[i] = Infinity;
+    }
+  }
+}
+
+function end() {
+  if (!active) return;
+  active = false;
+  for (let i = 0; i < BIRDS; i++) {
+    // Birds that have not left the ground yet simply stay there.
+    due[i] = phase[i] === FLYING ? time + rand(LANDING.spread) : Infinity;
+  }
+}
+
+function takeOff(i) {
+  phase[i] = FLYING;
+  since[i] = time;
+  due[i] = Infinity;
+  const dx = roost.x - x[i], dz = roost.z - z[i], d = Math.hypot(dx, dz) || 1;
+  vx[i] = dx / d * 6 + rand(-5, 5);
+  vy[i] = rand(7, 13);
+  vz[i] = dz / d * 6 + rand(-5, 5);
+}
+
+function beginLanding(i) {
+  phase[i] = LANDING_NOW;
+  flockmateCount[i] = 0;
+  since[i] = time;
+  due[i] = Infinity;
+  pickSpot(i);
+  const d = Math.hypot(spotX[i] - x[i], y[i], spotZ[i] - z[i]);
+  glide[i] = Math.max(FLOCK.speed, d / LANDING.glideTime);
+}
+
+/* ------------------------------------------------------------------ *
+ * What steers the flock as a whole
+ * ------------------------------------------------------------------ */
+// The whole flock is steered as one body toward a wandering roost. Within it,
+// birds are held near a line segment through the flock's centre. The segment
+// turns and changes length, which keeps the flock from becoming a ball.
+const body = { x: 0, y: 0, z: FLOCK.depth, vx: 0, vy: 0, vz: 0, ax: 0, ay: 0, az: 0 };
+const roost = { x: 0, y: 60, z: FLOCK.depth, ux: 1, uy: 0, uz: 0, half: 0, lift: 1 };
+const roostPhase = Array.from({ length: 8 }, () => rand(Math.PI * 2));
+
+function updateRoost() {
+  const p = roostPhase, t = time;
+  const edge = cam.halfWidth * FLOCK.depth;
+  const skyHeight = cam.horizon / cam.focal * FLOCK.depth;
+  const reach = Math.min(edge * 0.42, 75);
+  const height = Math.min(skyHeight * 0.4, 75);
+
+  // Settle lower after End so the flock pours down before it lands.
+  roost.lift += ((active ? 1 : 0.4) - roost.lift) * 0.8 * DT;
+
+  roost.x = reach * (0.65 * Math.sin(0.23 * t + p[0]) + 0.35 * Math.sin(0.41 * t + p[1]));
+  roost.y = cam.y + height * roost.lift * (1 + 0.25 * Math.sin(0.31 * t + p[2]));
+  roost.z = FLOCK.depth + 18 * Math.sin(0.19 * t + p[3]);
+
+  const yaw = 0.14 * t + 0.9 * Math.sin(0.21 * t + p[4]);
+  const pitch = 0.5 * Math.sin(0.27 * t + p[5]);
+  roost.ux = Math.cos(yaw) * Math.cos(pitch);
+  roost.uy = Math.sin(pitch);
+  roost.uz = Math.sin(yaw) * Math.cos(pitch);
+  roost.half = Math.min(edge * 0.3, 48) * (0.55 + 0.45 * Math.sin(0.33 * t + p[6]));
+}
+
+function updateBody() {
+  let n = 0, sx = 0, sy = 0, sz = 0, svx = 0, svy = 0, svz = 0;
+  for (let i = 0; i < BIRDS; i++) {
+    if (phase[i] !== FLYING) continue;
+    n++;
+    sx += x[i]; sy += y[i]; sz += z[i];
+    svx += vx[i]; svy += vy[i]; svz += vz[i];
+  }
+  if (n === 0) return;
+  body.x = sx / n; body.y = sy / n; body.z = sz / n;
+  body.vx = svx / n; body.vy = svy / n; body.vz = svz / n;
+  // Depth and height are held more firmly than sideways travel.
+  const pull = (gap, k) => clamp(gap * k, -FLOCK.steerMax, FLOCK.steerMax);
+  // Turn back early when the current course would carry the flock off screen.
+  const ahead = body.x + body.vx * 1.4, room = cam.halfWidth * body.z * 0.5;
+  body.ax = pull(roost.x - body.x, FLOCK.steer) - pull(ahead - clamp(ahead, -room, room), 0.5);
+  body.ay = pull(roost.y - body.y, FLOCK.steer * 1.5) - body.vy * 0.5;
+  body.az = pull(roost.z - body.z, FLOCK.steer * 1.8) - body.vz * 0.15;
+}
+
+// A turn that starts at one bird and sweeps through the flock.
+const wave = { x: 0, y: 0, z: 0, ax: 0, ay: 0, az: 0, born: -Infinity, next: Infinity };
+
+function updateWave() {
+  if (!active || time < wave.next) return;
+  wave.next = time + rand(...WAVE.every);
+  const i = Math.floor(rand(BIRDS));
+  if (phase[i] !== FLYING) return;
+  const s = Math.hypot(vx[i], vz[i]) || 1, side = Math.random() < 0.5 ? -1 : 1;
+  wave.x = x[i]; wave.y = y[i]; wave.z = z[i];
+  wave.ax = -vz[i] / s * side * WAVE.accel;
+  wave.az = vx[i] / s * side * WAVE.accel;
+  wave.ay = rand(-0.5, 0.5) * WAVE.accel;
+  wave.born = time;
+}
+
+/* ------------------------------------------------------------------ *
+ * Neighbour grid (counting sort into a bounded box; outliers are clamped
+ * into the border cells)
+ * ------------------------------------------------------------------ */
+const GRID_X = 180, GRID_Y = 40, GRID_Z = 60;
+const GRID_LEFT = -GRID_X * FLOCK.cell / 2, GRID_FRONT = 40;
+const cellStart = new Int32Array(GRID_X * GRID_Y * GRID_Z + 1);
+const cellBirds = new Int32Array(BIRDS);
+const cellOf = new Int32Array(BIRDS);
+const cellX = v => clamp(Math.floor((v - GRID_LEFT) / FLOCK.cell), 0, GRID_X - 1);
+const cellY = v => clamp(Math.floor(v / FLOCK.cell), 0, GRID_Y - 1);
+const cellZ = v => clamp(Math.floor((v - GRID_FRONT) / FLOCK.cell), 0, GRID_Z - 1);
+
+function buildGrid() {
+  cellStart.fill(0);
+  for (let i = 0; i < BIRDS; i++) {
+    if (phase[i] !== FLYING) continue;
+    const c = (cellZ(z[i]) * GRID_Y + cellY(y[i])) * GRID_X + cellX(x[i]);
+    cellOf[i] = c;
+    cellStart[c]++;
+  }
+  let total = 0;
+  for (let c = 0; c < cellStart.length; c++) { total += cellStart[c]; cellStart[c] = total; }
+  for (let i = 0; i < BIRDS; i++) {
+    if (phase[i] === FLYING) cellBirds[--cellStart[cellOf[i]]] = i;
+  }
+}
+
+const nearId = new Int32Array(FLOCK.neighbours);
+const nearD2 = new Float64Array(FLOCK.neighbours);
+
+// Neighbours change slowly, so each bird searches only every other step and
+// reuses its remembered list in between.
+const flockmates = new Int32Array(BIRDS * FLOCK.neighbours);
+const flockmateCount = new Uint8Array(BIRDS);
+let tick = 0;
+
+function refreshFlockmates(i) {
+  const n = flockmateCount[i] = findNeighbours(i), at = i * FLOCK.neighbours;
+  for (let k = 0; k < n; k++) flockmates[at + k] = nearId[k];
+}
+
+// The 3x3 rows of cells around a bird, closest first, so that far rows can be
+// skipped once enough near birds are known.
+const ROWS = [[0, 0], [-1, 0], [1, 0], [0, -1], [0, 1], [-1, -1], [-1, 1], [1, -1], [1, 1]];
+
+// Distance from a bird to the neighbouring cell on the given side, along one axis.
+const gapTo = (side, into) => side === 0 ? 0 : side < 0 ? into : FLOCK.cell - into;
+
+// Fills nearId/nearD2 with the closest flying birds, returns how many.
+function findNeighbours(i) {
+  const K = FLOCK.neighbours, px = x[i], py = y[i], pz = z[i];
+  const cx = cellX(px), cy = cellY(py), cz = cellZ(pz);
+  const x0 = Math.max(cx - 1, 0), x1 = Math.min(cx + 1, GRID_X - 1);
+  const intoY = clamp(py - cy * FLOCK.cell, 0, FLOCK.cell);
+  const intoZ = clamp(pz - GRID_FRONT - cz * FLOCK.cell, 0, FLOCK.cell);
+  let n = 0;
+  for (let q = 0; q < ROWS.length; q++) {
+    const sideY = ROWS[q][0], sideZ = ROWS[q][1], gy = cy + sideY, gz = cz + sideZ;
+    if (gy < 0 || gy >= GRID_Y || gz < 0 || gz >= GRID_Z) continue;
+    if (n === K && gapTo(sideY, intoY) ** 2 + gapTo(sideZ, intoZ) ** 2 >= nearD2[K - 1]) continue;
+    const row = (gz * GRID_Y + gy) * GRID_X;
+    // Cells along x are contiguous in cellBirds.
+    for (let k = cellStart[row + x0], stop = cellStart[row + x1 + 1]; k < stop; k++) {
+      const j = cellBirds[k];
+      if (j === i) continue;
+      const dx = x[j] - px, dy = y[j] - py, dz = z[j] - pz;
+      const d2 = dx * dx + dy * dy + dz * dz;
+      if (n === K && d2 >= nearD2[K - 1]) continue;
+      let slot = n < K ? n++ : K - 1;
+      while (slot > 0 && nearD2[slot - 1] > d2) {
+        nearD2[slot] = nearD2[slot - 1]; nearId[slot] = nearId[slot - 1]; slot--;
+      }
+      nearD2[slot] = d2; nearId[slot] = j;
+    }
+  }
+  return n;
+}
+
+/* ------------------------------------------------------------------ *
+ * Simulation step
+ * ------------------------------------------------------------------ */
+function fly(i) {
+  const px = x[i], py = y[i], pz = z[i];
+  let ax = 0, ay = 0, az = 0;
+
+  // Flocking with the nearest neighbours.
+  if ((i + tick) % 2 === 0) refreshFlockmates(i);
+  const n = flockmateCount[i], mates = i * FLOCK.neighbours;
+  if (n > 0) {
+    let mx = 0, my = 0, mz = 0, ux = 0, uy = 0, uz = 0;
+    for (let k = 0; k < n; k++) {
+      const j = flockmates[mates + k];
+      const dx = x[j] - px, dy = y[j] - py, dz = z[j] - pz;
+      mx += dx; my += dy; mz += dz;
+      ux += vx[j]; uy += vy[j]; uz += vz[j];
+      const d = Math.sqrt(dx * dx + dy * dy + dz * dz) + 0.01;
+      if (d < FLOCK.spacing) {
+        const push = FLOCK.separation * (1 - d / FLOCK.spacing) / d;
+        ax -= dx * push; ay -= dy * push; az -= dz * push;
+      }
+    }
+    ax += mx / n * FLOCK.cohesion + (ux / n - vx[i]) * FLOCK.alignment;
+    ay += my / n * FLOCK.cohesion + (uy / n - vy[i]) * FLOCK.alignment;
+    az += mz / n * FLOCK.cohesion + (uz / n - vz[i]) * FLOCK.alignment;
+  }
+
+  // Shared steering, then a pull toward the nearest point of the body segment.
+  ax += body.ax + (body.vx - vx[i]) * FLOCK.unity;
+  ay += body.ay + (body.vy - vy[i]) * FLOCK.unity;
+  az += body.az + (body.vz - vz[i]) * FLOCK.unity;
+  let dx = body.x - px, dy = body.y - py, dz = body.z - pz;
+  const along = clamp(-(dx * roost.ux + dy * roost.uy + dz * roost.uz), -roost.half, roost.half);
+  dx += roost.ux * along; dy += roost.uy * along; dz += roost.uz * along;
+  const far = Math.hypot(dx, dy * 1.5, dz) || 1;        // flocks are flatter than wide
+  if (far > FLOCK.bodyRadius) {
+    const pull = Math.min((far - FLOCK.bodyRadius) * FLOCK.bodyPull, FLOCK.bodyMax) / far;
+    ax += dx * pull; ay += dy * pull * 1.5; az += dz * pull;
+  }
+
+  // Slow air currents.
+  ax += FLOCK.flow * (Math.sin(py * 0.09 + time * 0.6) + Math.sin(pz * 0.07 - time * 0.45));
+  ay += FLOCK.flow * 0.7 * Math.sin(px * 0.06 + time * 0.5);
+  az += FLOCK.flow * (Math.sin(px * 0.05 - time * 0.4) + Math.sin(py * 0.08 + time * 0.35));
+
+  // Passing turn wave.
+  const front = (time - wave.born) * WAVE.speed;
+  if (front < 220) {
+    const off = Math.abs(Math.hypot(px - wave.x, py - wave.y, pz - wave.z) - front) / WAVE.width;
+    if (off < 1) {
+      const s = (1 - off) * (1 - front / 220);
+      ax += wave.ax * s; ay += wave.ay * s; az += wave.az * s;
+    }
+  }
+
+  // Stay above the ground, in front of the camera and, once joined, on screen.
+  const low = cam.y + 14 * roost.lift;
+  if (py < low) ay += Math.min((low - py) * 1.2, 20);
+  if (pz < 125) az += (125 - pz) * 0.8;
+  const limit = cam.halfWidth * pz * 0.85;
+  if (px > limit) ax -= Math.min((px - limit) * 0.6, 18);
+  else if (px < -limit) ax += Math.min((-limit - px) * 0.6, 18);
+
+  // Individual restlessness.
+  ax += rand(-5, 5); ay += rand(-4, 4); az += rand(-5, 5);
+
+  const a = Math.hypot(ax, ay, az);
+  if (a > FLOCK.maxAccel) { const s = FLOCK.maxAccel / a; ax *= s; ay *= s; az *= s; }
+
+  // Banking = acceleration across the direction of flight.
+  let speed = Math.hypot(vx[i], vy[i], vz[i]) || 1;
+  const forward = (ax * vx[i] + ay * vy[i] + az * vz[i]) / speed;
+  const lateral = Math.sqrt(Math.max(0, ax * ax + ay * ay + az * az - forward * forward));
+  bank[i] += (Math.min(lateral / 30, 1) - bank[i]) * 7 * DT;
+
+  vx[i] += ax * DT; vy[i] += ay * DT; vz[i] += az * DT;
+
+  // Hold cruising speed; stragglers fly faster to catch up.
+  speed = Math.hypot(vx[i], vy[i], vz[i]) || 1;
+  const cruise = FLOCK.speed + clamp((far - 45) * 0.25, 0, FLOCK.maxSpeed - FLOCK.speed);
+  const floor = time - since[i] < 1.5 ? 6 : FLOCK.minSpeed;   // slow at lift-off
+  const wanted = clamp(speed + (cruise - speed) * 1.8 * DT, floor, FLOCK.maxSpeed) / speed;
+  vx[i] *= wanted; vy[i] *= wanted; vz[i] *= wanted;
+
+  x[i] += vx[i] * DT; y[i] += vy[i] * DT; z[i] += vz[i] * DT;
+  if (y[i] < 0.5) { y[i] = 0.5; vy[i] = Math.abs(vy[i]); }
+}
+
+function land(i) {
+  const age = time - since[i];
+  const dx = spotX[i] - x[i], dz = spotZ[i] - z[i];
+  const flat = Math.hypot(dx, dz);
+  const dist = Math.hypot(flat, y[i]);
+  if (dist < 0.5) {
+    phase[i] = GROUNDED;
+    x[i] = spotX[i]; y[i] = 0; z[i] = spotZ[i];
+    vx[i] = vy[i] = vz[i] = bank[i] = 0;
+    return;
+  }
+  // Aim at a point above the spot that sinks as the bird gets closer. The grip
+  // on the desired velocity tightens with age, so nobody circles forever.
+  const dy = Math.min(flat * LANDING.glideSlope, 30) - y[i];
+  const aim = Math.hypot(dx, dy, dz) || 1;
+  const speed = Math.min(glide[i], 2.5 + dist * 0.9) / aim;
+  const grip = Math.min(1, (1 + age * 0.6) * DT);
+  const flutter = Math.min(dist * 0.04, 1) * 14 * DT;
+  vx[i] += (dx * speed - vx[i]) * grip + rand(-flutter, flutter);
+  vy[i] += (dy * speed - vy[i]) * grip + rand(-flutter, flutter);
+  vz[i] += (dz * speed - vz[i]) * grip + rand(-flutter, flutter);
+  x[i] += vx[i] * DT; y[i] += vy[i] * DT; z[i] += vz[i] * DT;
+  if (y[i] < 0) { y[i] = 0; vy[i] = 0; }
+  bank[i] *= 0.97;
+}
+
+function step() {
+  time += DT;
+  tick++;
+  updateRoost();
+  updateBody();
+  updateWave();
+  buildGrid();
+  for (let i = 0; i < BIRDS; i++) {
+    if (time >= due[i]) {
+      if (phase[i] === GROUNDED) takeOff(i); else beginLanding(i);
+    }
+    if (phase[i] === FLYING) fly(i);
+    else if (phase[i] === LANDING_NOW) land(i);
+  }
+}
+
+/* ------------------------------------------------------------------ *
+ * Scenery: drawn once per resize into two layers, behind and in front
+ * ------------------------------------------------------------------ */
+const backdrop = document.createElement('canvas');
+const silhouette = document.createElement('canvas');
+
+function layer(target) {
+  target.width = canvas.width;
+  target.height = canvas.height;
+  const g = target.getContext('2d');
+  g.setTransform(cam.dpr, 0, 0, cam.dpr, 0, 0);
+  return g;
+}
+
+function paintBackdrop() {
+  const g = layer(backdrop), { w, h, horizon } = cam;
+
+  const sky = g.createLinearGradient(0, 0, 0, horizon);
+  [[0, '#2c2c72'], [0.22, '#41348a'], [0.45, '#643f9c'], [0.66, '#8a4aa3'],
+   [0.83, '#b35c9f'], [0.95, '#d87b9c'], [1, '#ec9d9f']].forEach(s => sky.addColorStop(...s));
+  g.fillStyle = sky;
+  g.fillRect(0, 0, w, horizon + 1);
+
+  // Afterglow where the sun went down.
+  g.save();
+  g.translate(w * 0.64, horizon);
+  g.scale(Math.max(w, h) * 0.55, h * 0.3);
+  const glow = g.createRadialGradient(0, 0, 0, 0, 0, 1);
+  glow.addColorStop(0, 'rgba(255,196,170,.6)');
+  glow.addColorStop(0.4, 'rgba(248,150,160,.25)');
+  glow.addColorStop(1, 'rgba(248,150,160,0)');
+  g.fillStyle = glow;
+  g.fillRect(-1, -1, 2, 1);
+  g.restore();
+
+  // Two ranges of hazy hills soften the horizon.
+  [['#8a4a8c', 0.034, 2.1], ['#6d3b7c', 0.02, 5.3]].forEach(([color, height, shift]) => {
+    g.fillStyle = color;
+    g.beginPath();
+    g.moveTo(0, horizon + 1);
+    for (let px = 0; px <= w + 4; px += 4) {
+      const t = px / h * 5 + shift;
+      g.lineTo(px, horizon - h * height * (0.55 + 0.28 * Math.sin(t) + 0.17 * Math.sin(t * 2.3 + shift)));
+    }
+    g.lineTo(w, horizon + 1);
+    g.fill();
+  });
+
+  const field = g.createLinearGradient(0, horizon, 0, h * STREET);
+  field.addColorStop(0, '#7d4787');
+  field.addColorStop(1, '#4a2c66');
+  g.fillStyle = field;
+  g.fillRect(0, horizon, w, h - horizon);
+
+  // Fine grain hides banding in the gradients.
+  const grain = document.createElement('canvas');
+  grain.width = grain.height = 128;
+  const gg = grain.getContext('2d'), pixels = gg.createImageData(128, 128);
+  for (let k = 0; k < pixels.data.length; k += 4) {
+    pixels.data.fill(Math.random() < 0.5 ? 0 : 255, k, k + 3);
+    pixels.data[k + 3] = rand(5);
+  }
+  gg.putImageData(pixels, 0, 0);
+  g.setTransform(1, 0, 0, 1, 0, 0);
+  g.fillStyle = g.createPattern(grain, 'repeat');
+  g.fillRect(0, 0, backdrop.width, backdrop.height);
+}
+
+function paintSilhouette() {
+  const g = layer(silhouette), { w, h } = cam;
+  const rnd = seededRandom(11);
+  const between = (a, b) => a + rnd() * (b - a);
+  const u = Math.min(h, w * 1.2) / 100;       // scenery unit
+  const base = h * STREET;
+  g.fillStyle = g.strokeStyle = '#000';
+  g.lineCap = 'round';
+  g.lineJoin = 'round';
+
+  const poly = (...pts) => {
+    g.beginPath();
+    pts.forEach(([px, py]) => g.lineTo(px, py));
+    g.closePath();
+    g.fill();
+  };
+
+  const branch = (bx, by, angle, length, width) => {
+    const ex = bx + Math.sin(angle) * length, ey = by - Math.cos(angle) * length;
+    g.lineWidth = width;
+    g.beginPath(); g.moveTo(bx, by); g.lineTo(ex, ey); g.stroke();
+    if (width < 0.12 * u) return;
+    const forks = width > 0.5 * u ? 3 : 2;
+    for (let k = 0; k < forks; k++) {
+      const turn = (k - (forks - 1) / 2) * between(0.45, 0.75) + between(-0.15, 0.15);
+      branch(ex, ey, angle * 0.85 + turn, length * between(0.66, 0.82), width * 0.62);
+    }
+  };
+
+  // Each item draws itself with its left edge at `px` and returns its width.
+  const items = {
+    bareTree(px) {
+      branch(px + 6 * u, base + u, between(-0.06, 0.06), between(4.2, 5.2) * u, 1.1 * u);
+      return 12 * u;
+    },
+    leafyTree(px) {
+      const cx = px + 5.5 * u, top = between(10, 13) * u;
+      g.fillRect(cx - 0.45 * u, base - top * 0.6, 0.9 * u, top * 0.6 + u);
+      for (let k = -1; k <= 1; k++) branch(cx, base - top * 0.3, k * 0.5, top * 0.3, 0.6 * u);
+      for (let k = 0; k < 130; k++) {           // egg-shaped crown of small leaf clumps
+        const a = between(0, Math.PI * 2), r = Math.sqrt(rnd()), up = Math.sin(a) * r;
+        g.beginPath();
+        g.arc(cx + Math.cos(a) * r * (4.1 - up * 0.9) * u, base - top * 0.66 - up * 4.4 * u,
+              between(0.35, 0.95) * u, 0, 7);
+        g.fill();
+      }
+      return 11 * u;
+    },
+    conifers(px) {
+      let cx = px;
+      for (let k = 0; k < 3; k++) {
+        const half = between(1.7, 2.4) * u, top = between(8, 14) * u;
+        cx += half * 0.85;
+        for (let t = 0; t < 6; t++) {
+          const y0 = base - top * t / 6.6, y1 = y0 - top / 3.6, r = half * (1 - t / 6.8);
+          poly([cx - r, y0], [cx, Math.max(y1, base - top)], [cx + r, y0], [cx, y0 - u * 0.3]);
+        }
+        g.fillRect(cx - 0.3 * u, base - top * 0.9, 0.6 * u, top * 0.9 + u);
+        cx += half * 0.85;
+      }
+      return cx - px;
+    },
+    house(px) {
+      const wide = between(12, 16) * u, wall = between(4.5, 6) * u, roof = between(3.5, 5) * u;
+      const eave = 0.8 * u, l = px + eave, r = px + wide - eave;
+      g.fillRect(l, base - wall - 1, r - l, wall + u);
+      if (rnd() < 0.5) {                        // gable facing us
+        poly([px, base - wall], [(l + r) / 2, base - wall - roof * 1.2], [px + wide, base - wall]);
+      } else {                                  // ridge running sideways
+        poly([px, base - wall], [l + 1.4 * u, base - wall - roof], [r - 1.4 * u, base - wall - roof], [px + wide, base - wall]);
+      }
+      const chimney = l + (r - l) * between(0.62, 0.74);
+      g.fillRect(chimney, base - wall - roof - 1.2 * u, 1.3 * u, roof + u);
+      g.fillRect(chimney - 0.2 * u, base - wall - roof - 1.4 * u, 1.7 * u, 0.45 * u);
+      return wide;
+    },
+    lamp(px) {
+      const flip = rnd() < 0.5, cx = px + (flip ? 4.2 : 0.8) * u, s = flip ? -1 : 1, top = base - 11 * u;
+      g.fillRect(cx - 0.45 * u, base - 1.4 * u, 0.9 * u, 2.4 * u);
+      g.lineWidth = Math.max(0.32 * u, 1);
+      g.beginPath();
+      g.moveTo(cx, base);
+      g.lineTo(cx, top + 1.5 * u);
+      g.quadraticCurveTo(cx, top, cx + s * 1.5 * u, top);
+      g.lineTo(cx + s * 2.4 * u, top);
+      g.stroke();
+      poly([cx + s * 1.7 * u, top - 0.25 * u], [cx + s * 3.6 * u, top - 0.1 * u],
+           [cx + s * 3.3 * u, top + 0.6 * u], [cx + s * 1.9 * u, top + 0.6 * u]);
+      return 5 * u;
+    },
+    fence(px) {
+      const wide = between(9, 13) * u;
+      for (let k = 0; k <= wide; k += 1.3 * u) g.fillRect(px + k, base - 1.9 * u, 0.3 * u, 2.9 * u);
+      g.fillRect(px, base - 1.4 * u, wide, 0.25 * u);
+      g.fillRect(px, base - 0.7 * u, wide, 0.25 * u);
+      return wide;
+    },
+  };
+
+  // Street level with a slightly uneven verge.
+  g.beginPath();
+  g.moveTo(0, h);
+  for (let px = 0; px <= w + 3; px += 3) g.lineTo(px, base - (0.25 + 0.25 * Math.sin(px / u * 0.7)) * u);
+  g.lineTo(w, h);
+  g.fill();
+
+  const row = ['bareTree', 'house', 'lamp', 'fence', 'conifers', 'fence', 'lamp', 'house', 'leafyTree',
+               'fence', 'lamp', 'bareTree', 'fence', 'house', 'conifers', 'lamp', 'fence', 'leafyTree'];
+  for (let px = -3 * u, k = 0; px < w; k++) {
+    px += items[row[k % row.length]](px) + between(0.3, 2.2) * u;
+  }
+}
+
+/* ------------------------------------------------------------------ *
+ * Rendering
+ * ------------------------------------------------------------------ */
+const SHADES = 8;                 // nearest birds are darkest, far ones hazy
+const shades = Array.from({ length: SHADES }, (_, k) => {
+  const t = k / (SHADES - 1);
+  return `rgb(${[[10, 52], [6, 30], [22, 74]].map(([a, b]) => Math.round(a + (b - a) * t)).join()})`;
+});
+const buckets = Array.from({ length: SHADES }, () => []);
+
+function draw(lag) {              // lag: seconds the simulation is ahead of the screen
+  const { w, h, focal, horizon, dpr } = cam;
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.drawImage(backdrop, 0, 0);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+  buckets.forEach(b => { b.length = 0; });
+  for (let i = 0; i < BIRDS; i++) {
+    const depth = z[i] - vz[i] * lag;
+    if (depth < 10) continue;
+    const scale = focal / depth;
+    const sx = w / 2 + (x[i] - vx[i] * lag) * scale;
+    const sy = horizon - (y[i] - vy[i] * lag - cam.y) * scale;
+    if (sx < -5 || sx > w + 5 || sy < -5 || sy > h) continue;
+    // Banking birds show more wing, which makes turn waves visible as dark bands.
+    const r = Math.max(0.45, BIRD_SIZE * scale * (0.8 + 0.75 * bank[i]));
+    const k = clamp(Math.floor((depth - GROUND_NEAR) / (GROUND_FAR - GROUND_NEAR) * SHADES), 0, SHADES - 1);
+    buckets[k].push(sx, sy, r);
+  }
+  for (let k = SHADES - 1; k >= 0; k--) {
+    const b = buckets[k];
+    ctx.fillStyle = shades[k];
+    ctx.beginPath();
+    for (let n = 0; n < b.length; n += 3) {
+      ctx.moveTo(b[n] + b[n + 2], b[n + 1]);
+      ctx.arc(b[n], b[n + 1], b[n + 2], 0, Math.PI * 2);
+    }
+    ctx.fill();
+  }
+
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.drawImage(silhouette, 0, 0);
+}
+
+function resize() {
+  const before = cam.halfWidth;
+  updateCamera();
+  canvas.width = Math.round(cam.w * cam.dpr);
+  canvas.height = Math.round(cam.h * cam.dpr);
+  paintBackdrop();
+  paintSilhouette();
+  // Stretch ground spots with the view so the on/off-screen split still holds.
+  const stretch = cam.halfWidth / before;
+  for (let i = 0; i < BIRDS; i++) {
+    spotX[i] *= stretch;
+    if (phase[i] === GROUNDED) x[i] = spotX[i];
+  }
+  draw(0);
+}
+
+/* ------------------------------------------------------------------ *
+ * Wiring
+ * ------------------------------------------------------------------ */
+const startButton = document.getElementById('start');
+const endButton = document.getElementById('end');
+
+function press(action, pressed, other) {
+  action();
+  other.disabled = false;
+  if (document.activeElement === pressed) other.focus({ preventScroll: true });
+  pressed.disabled = true;
+}
+startButton.addEventListener('click', () => press(start, startButton, endButton));
+endButton.addEventListener('click', () => press(end, endButton, startButton));
+window.addEventListener('resize', resize);
+
+let last = 0, debt = 0;
+function frame(now) {
+  debt += Math.min((now - last) / 1000, 0.05);  // after a pause, resume instead of catching up
+  last = now;
+  while (debt > 0) { step(); debt -= DT; }
+  draw(-debt);
+  requestAnimationFrame(frame);
+}
+
+updateCamera();
+placeOnGround();
+resize();
+requestAnimationFrame(now => { last = now; frame(now); });
+</script>
+</body>
+</html>
